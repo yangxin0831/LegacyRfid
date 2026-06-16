@@ -1,0 +1,13 @@
+bin/
+obj/
+output/*
+!output/.gitkeep
+__pycache__/
+*.pyc
+*.pdb
+*.tmp
+~$*.docx
+output/*.png
+output/*.xlsx
+output/*.csv
+*.docx

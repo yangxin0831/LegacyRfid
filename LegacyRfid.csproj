@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Legacy Impinj Speedway collector (OctaneSDK 1.x, for old reader firmware).
+
+    Builds with the installed .NET 6 SDK via `dotnet build` - no Visual Studio
+    required. TargetFramework is net48 so the old OctaneSDK 1.0.0.6 assembly
+    (compiled for .NET Framework 4.5) loads under the in-box .NET Framework 4.8
+    runtime. Microsoft.NETFramework.ReferenceAssemblies supplies the build-time
+    reference assemblies, so no .NET Framework targeting pack install is needed.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>LegacyRfid</AssemblyName>
+    <RootNamespace>LegacyRfid</RootNamespace>
+    <!-- Only compile Program.cs; the reference/ folder is kept for reference only. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- Config values are const, so the unused branches are intentionally unreachable. -->
+    <NoWarn>CS0162</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build-time reference assemblies for .NET Framework; not shipped. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Local OctaneSDK 1.x + LLRP. Private=true copies them to the output folder. -->
+    <Reference Include="Impinj.OctaneSdk">
+      <HintPath>lib\Impinj.OctaneSdk.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="LLRP">
+      <HintPath>lib\LLRP.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="LLRP.Impinj">
+      <HintPath>lib\LLRP.Impinj.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>
