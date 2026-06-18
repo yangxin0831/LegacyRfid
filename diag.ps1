@@ -119,6 +119,29 @@ if ($connectedPorts.Count -eq 0) {
 }
 
 # --- 5) live read test (via the collector exe) --------------------------
+# Kill any orphaned LegacyRfid processes BEFORE Phase 5.
+# An orphaned process from a crashed/interrupted run holds the reader's
+# LLRP connection (TCP 5084), which blocks the Phase-5 collector.
+$orphans = Get-Process -Name "LegacyRfid" -ErrorAction SilentlyContinue
+if ($orphans) {
+    Line ""
+    Line "  ! 发现残留 LegacyRfid 进程（上次中断/崩溃遗留），先清理..." "Yellow"
+    foreach ($p in $orphans) {
+        Line ("    PID {0}  启动时间 {1}" -f $p.Id, $p.StartTime) "Yellow"
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Milliseconds 500
+    # Verify cleanup: check port 5084 again
+    $retries = 0
+    while ($retries -lt 5) {
+        $conns = netstat -ano 2>$null | Select-String "5084"
+        if (-not $conns) { break }
+        Start-Sleep -Milliseconds 500
+        $retries++
+    }
+    Line "  ✓ 残留进程已清理" "Green"
+}
+
 $port = $connectedPorts[0]
 $exe = Join-Path $here "bin\Release\LegacyRfid.exe"
 Line ""
@@ -129,31 +152,54 @@ if (-not (Test-Path $exe)) {
 }
 
 $tmp = Join-Path $here "_diag_tmp"
-if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
-& $exe --reader $Reader --antennas $port --seconds $Seconds --no-prompt --output-dir $tmp | Out-Null
+try {
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    $diagArgs = @("--reader", $Reader, "--antennas", "$port", "--seconds", "$Seconds", "--no-prompt", "--output-dir", $tmp)
+    $collectorOutput = @(& $exe @diagArgs 2>&1)
+    $collectorExit = $LASTEXITCODE
 
-$tsv = Get-ChildItem (Join-Path $tmp "legacy_tags_*.tsv") -ErrorAction SilentlyContinue | Select-Object -First 1
-$reads = 0
-$epcs = @()
-if ($tsv) {
+    if ($collectorExit -ne 0) {
+        Line ("  ✗ 采集程序异常退出，退出码: {0}" -f $collectorExit) "Red"
+        if ($collectorOutput.Count -gt 0) {
+            Line "  --- 采集程序输出（最后 30 行）---" "Yellow"
+            $collectorOutput | Select-Object -Last 30 | ForEach-Object { Line ("  {0}" -f $_) "Yellow" }
+        }
+        Line ""
+        Line "=== 结论：第五阶段不是标签问题，是采集程序启动/配置失败 ===" "Red"
+        Line "  先看上面的 Octane SDK / Exception 信息；若提示会话占用，运行一次诊断 Reset 或重启 reader。" "Yellow"
+        return
+    }
+
+    $tsv = Get-ChildItem (Join-Path $tmp "legacy_tags_*.tsv") -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $tsv) {
+        Line "  ✗ 采集程序正常退出，但没有生成原始 TSV" "Red"
+        Line ""
+        Line "=== 结论：采集输出链路异常 ===" "Red"
+        return
+    }
+
+    $reads = 0
+    $epcs = @()
     $rows = @(Get-Content $tsv.FullName | Select-Object -Skip 1)
     $reads = $rows.Count
     $epcs = $rows | ForEach-Object { ($_ -split "`t")[5] } | Sort-Object -Unique
-}
-if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
 
-Line ("  读到 {0} 条，{1} 个不同标签" -f $reads, $epcs.Count)
-Line ""
-if ($reads -gt 0) {
-    Line "=== 结论：一切正常 ✓ ===" "Green"
-    Line ("  端口 {0} 在 {1} 秒内读到 {2} 条、{3} 个标签：" -f $port, $Seconds, $reads, $epcs.Count) "Green"
-    foreach ($e in $epcs) { Line ("    $e") "Green" }
-    Line "  直接用: dotnet run -c Release -- --antennas $port --label <名字>" "Gray"
-} else {
-    Line "=== 结论：链路通、天线在，但没读到标签 ===" "Red"
-    Line "  问题在标签/摆位这一环，挨个排查：" "Yellow"
-    Line ("  - 标签确实放在端口 {0} 的天线正前方 10-30cm 了吗" -f $port) "Yellow"
-    Line "  - 标签是否支持国标 920-925MHz（默认 924.375）；换标签或换 --frequency 试" "Yellow"
-    Line "  - 标签是不是贴在金属/水上（会失效），换个角度/位置" "Yellow"
-    Line "  - 别把 --tx-power 调太低（默认就是最大，别动）" "Yellow"
+    Line ("  读到 {0} 条，{1} 个不同标签" -f $reads, $epcs.Count)
+    Line ""
+    if ($reads -gt 0) {
+        Line "=== 结论：一切正常 ✓ ===" "Green"
+        Line ("  端口 {0} 在 {1} 秒内读到 {2} 条、{3} 个标签：" -f $port, $Seconds, $reads, $epcs.Count) "Green"
+        foreach ($e in $epcs) { Line ("    $e") "Green" }
+        Line "  直接用: dotnet run -c Release -- --antennas $port --label <名字>" "Gray"
+    } else {
+        Line "=== 结论：链路通、天线在，但没读到标签 ===" "Red"
+        Line "  问题在标签/摆位这一环，挨个排查：" "Yellow"
+        Line ("  - 标签确实放在端口 {0} 的天线正前方 10-30cm 了吗" -f $port) "Yellow"
+        Line "  - 标签是否支持国标 920-925MHz（默认 924.375）；换标签或换 --frequency 试" "Yellow"
+        Line "  - 标签是不是贴在金属/水上（会失效），换个角度/位置" "Yellow"
+        Line "  - 别把 --tx-power 调太低（默认就是最大，别动）" "Yellow"
+    }
+}
+finally {
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
 }

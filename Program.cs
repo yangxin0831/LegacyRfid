@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Impinj.OctaneSdk;
 
@@ -75,6 +76,11 @@ namespace LegacyRfid
 
         private static int Main(string[] args)
         {
+            string outputPath = null;
+            bool connected = false;
+            bool started = false;
+            bool failed = false;
+
             try
             {
                 if (!ParseArgs(args))
@@ -82,11 +88,9 @@ namespace LegacyRfid
                     return 0;   // --help was shown
                 }
 
-                string outputPath = PrepareOutputFile();
-                Console.WriteLine("Output file : {0}", outputPath);
-
                 Console.WriteLine("Connecting reader : {0}", ReaderHostname);
                 Reader.Connect(ReaderHostname);
+                connected = true;
 
                 // Clear any orphaned reading session left by a previously killed run
                 // (Ctrl+C, VS Code stop button, crash). Otherwise the reader keeps
@@ -137,14 +141,27 @@ namespace LegacyRfid
                 ConfigureAntennas(settings, features);
 
                 Reader.ApplySettings(settings);
+
+                outputPath = PrepareOutputFile();
+                Console.WriteLine("Output file : {0}", outputPath);
+
                 Reader.TagsReported += OnTagsReported;
                 Reader.Start();
+                started = true;
 
                 if (AutoStopSeconds > 0)
                 {
-                    Console.WriteLine("Reading started. Auto-stop after {0}s (or press Enter).", AutoStopSeconds);
-                    Task<string> enter = Task.Run(() => Console.ReadLine());
-                    enter.Wait(TimeSpan.FromSeconds(AutoStopSeconds));
+                    if (PromptToKeep)
+                    {
+                        Console.WriteLine("Reading started. Auto-stop after {0}s (or press Enter).", AutoStopSeconds);
+                        Task<string> enter = Task.Run(() => Console.ReadLine());
+                        enter.Wait(TimeSpan.FromSeconds(AutoStopSeconds));
+                    }
+                    else
+                    {
+                        Console.WriteLine("Reading started. Auto-stop after {0}s.", AutoStopSeconds);
+                        Thread.Sleep(TimeSpan.FromSeconds(AutoStopSeconds));
+                    }
                 }
                 else
                 {
@@ -153,23 +170,37 @@ namespace LegacyRfid
                 }
 
                 Reader.Stop();
+                started = false;
                 Reader.Disconnect();
+                connected = false;
 
                 FinishRun(outputPath);
                 return 0;
             }
             catch (OctaneSdkException e)
             {
+                failed = true;
                 Console.WriteLine("Octane SDK exception : {0}", e.Message);
                 return 2;
             }
             catch (Exception e)
             {
+                failed = true;
                 Console.WriteLine("Exception : {0}", e.Message);
                 return 1;
             }
             finally
             {
+                if (started)
+                {
+                    try { Reader.Stop(); } catch { }
+                }
+
+                if (connected)
+                {
+                    try { Reader.Disconnect(); } catch { }
+                }
+
                 lock (WriteLock)
                 {
                     if (_writer != null)
@@ -177,6 +208,11 @@ namespace LegacyRfid
                         _writer.Dispose();
                         _writer = null;
                     }
+                }
+
+                if (failed && outputPath != null && _totalCount == 0)
+                {
+                    try { File.Delete(outputPath); } catch { }
                 }
             }
         }
